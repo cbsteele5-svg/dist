@@ -1,0 +1,161 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 0. Global Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Helpers ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && (
+        request.auth.token.email_verified == true || 
+        request.auth.token.email.endsWith('@armstrongtransport.com')
+      );
+    }
+
+    function isAdmin() {
+      return isVerified() && (
+        request.auth.token.email == 'cbsteele5@gmail.com' ||
+        (exists(/databases/$(database)/documents/users/$(request.auth.uid)) && 
+         get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('role', 'agent') in ['admin', 'branch_manager'] &&
+         get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('isActive', true) == true)
+      );
+    }
+
+    function isAgent() {
+      return isVerified() && (
+        request.auth.token.email == 'cbsteele5@gmail.com' ||
+        request.auth.token.email.endsWith('@armstrongtransport.com') ||
+        !exists(/databases/$(database)/documents/users/$(request.auth.uid)) ||
+        (get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('role', 'agent') in ['agent', 'admin', 'branch_manager'] &&
+         get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('isActive', true) == true)
+      );
+    }
+
+    function isEffectiveUser() {
+      return isSignedIn() && (
+        !exists(/databases/$(database)/documents/users/$(request.auth.uid)) || 
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('isActive', true) == true
+      );
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    // --- Users ---
+    match /users/{userId} {
+      allow get: if isEffectiveUser() && isValidId(userId);
+      allow list: if isEffectiveUser();
+      allow create: if isVerified() && request.auth.uid == userId && isValidId(userId) &&
+                      incoming().keys().hasAll(['uid', 'email', 'role', 'createdAt', 'isActive']) &&
+                      incoming().keys().size() <= 13;
+      allow update: if (isVerified() && request.auth.uid == userId && isValidId(userId) && 
+                      incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoURL', 'photoUrl'])) || 
+                      (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'isActive', 'updatedAt']));
+    }
+
+    // --- Companies ---
+    match /companies/{companyId} {
+      allow get: if isEffectiveUser() && isValidId(companyId);
+      allow list: if isEffectiveUser();
+      
+      function isValidCompanyCreate(data) {
+        return data.name is string && data.name.size() > 0 && data.name.size() < 200 &&
+               (data.get('assignedAgentId', null) == null || isValidId(data.assignedAgentId)) &&
+               (data.get('status', 'Active Lead') in ['Active Lead', 'Customer', 'Dormant']);
+      }
+
+      function isValidCompanyUpdate(data) {
+        return (data.get('name', null) == null || (data.name is string && data.name.size() > 0)) &&
+               (data.get('assignedAgentId', null) == null || isValidId(data.assignedAgentId)) &&
+               (data.get('status', 'Active Lead') in ['Active Lead', 'Customer', 'Dormant']);
+      }
+
+      allow create: if isAgent() && isValidCompanyCreate(incoming());
+      
+      allow update: if isAgent() && isValidId(companyId) && isValidCompanyUpdate(incoming()) && (
+        isAdmin() || 
+        // Action: Self-Assignment
+        (existing().get('assignedAgentId', null) == null && incoming().assignedAgentId == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['assignedAgentId', 'updatedAt'])) ||
+        // Action: Log Interaction
+        (incoming().diff(existing()).affectedKeys().hasOnly(['lastInteractionAt', 'lastInteractionType', 'nextInteractionAt', 'nextInteractionType', 'updatedAt', 'lastInteractionNote'])) ||
+        // Action: Update status or details (only if assigned or admin)
+        (existing().get('assignedAgentId', request.auth.uid) == request.auth.uid && !incoming().diff(existing()).affectedKeys().hasAny(['assignedAgentId']))
+      );
+
+      allow delete: if isAdmin() && isValidId(companyId);
+    }
+
+    // --- Sub-collections ---
+    
+    match /companies/{companyId}/contacts/{contactId} {
+      allow get: if isEffectiveUser() && isValidId(companyId) && isValidId(contactId);
+      allow list: if isEffectiveUser() && isValidId(companyId);
+      
+      function isValidContact(data) {
+        return (data.get('firstName', null) == null || (data.firstName is string && data.firstName.size() > 0)) &&
+               (data.get('lastName', null) == null || (data.lastName is string && data.lastName.size() > 0));
+      }
+
+      allow create: if isAgent() && isValidId(companyId) && isValidContact(incoming()) && incoming().keys().hasAll(['firstName', 'lastName']);
+      allow update: if isAgent() && isValidId(companyId) && isValidId(contactId) && isValidContact(incoming()) && (
+        isAdmin() || 
+        get(/databases/$(database)/documents/companies/$(companyId)).data.get('assignedAgentId', null) == request.auth.uid
+      );
+      allow delete: if isAgent() && isValidId(companyId) && isValidId(contactId) && (
+        isAdmin() || 
+        get(/databases/$(database)/documents/companies/$(companyId)).data.get('assignedAgentId', null) == request.auth.uid
+      );
+    }
+
+    match /companies/{companyId}/notes/{noteId} {
+       allow get: if isEffectiveUser() && isValidId(companyId) && isValidId(noteId);
+      allow list: if isEffectiveUser() && isValidId(companyId);
+      
+      function isValidNote(data) {
+        return (data.get('content', null) == null || (data.content is string && data.content.size() > 0)) &&
+               (data.get('authorId', null) == null || data.authorId == request.auth.uid);
+      }
+
+      allow create: if isAgent() && isValidId(companyId) && isValidNote(incoming()) && incoming().keys().hasAll(['content', 'authorId']);
+      allow update: if isAgent() && isValidId(companyId) && isValidId(noteId) && (isAdmin() || existing().authorId == request.auth.uid) && isValidNote(incoming());
+      allow delete: if isAgent() && isValidId(companyId) && isValidId(noteId) && (isAdmin() || existing().authorId == request.auth.uid);
+    }
+
+    match /companies/{companyId}/interactions/{interactionId} {
+      allow get: if isEffectiveUser() && isValidId(companyId) && isValidId(interactionId);
+      allow list: if isEffectiveUser() && isValidId(companyId);
+      
+      function isValidInteraction(data) {
+        return data.get('type', 'email') in ['email', 'phone', 'site_visit'] &&
+               data.agentId == request.auth.uid &&
+               data.get('summary', null) != null &&
+               (data.get('createdAt', null) == null || data.createdAt <= request.time) &&
+               (data.get('date', null) == null || data.date <= request.time);
+      }
+
+      allow create: if isAgent() && isValidId(companyId) && isValidInteraction(incoming()) && 
+                      incoming().keys().hasAll(['type', 'summary', 'agentId', 'date', 'createdAt']);
+      allow update, delete: if isAdmin() && isValidId(companyId) && isValidId(interactionId);
+    }
+
+    // System docs
+    match /test-connection/{docId} {
+      allow read: if true;
+    }
+  }
+}

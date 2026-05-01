@@ -1,0 +1,94 @@
+{
+  "entities": {
+    "User": {
+      "title": "User",
+      "description": "User profile and role information",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "email": { "type": "string" },
+        "displayName": { "type": "string" },
+        "photoURL": { "type": "string" },
+        "role": { "type": "string", "enum": ["admin", "agent"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "role"]
+    },
+    "Company": {
+      "title": "Company",
+      "description": "Primary entity for tracking business relationships",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "assignedAgentId": { "type": "string" },
+        "lastInteractionAt": { "type": "string", "format": "date-time" },
+        "nextInteractionAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "createdAt", "updatedAt"]
+    },
+    "Contact": {
+      "title": "Contact",
+      "description": "A person associated with a company",
+      "type": "object",
+      "properties": {
+        "companyId": { "type": "string" },
+        "name": { "type": "string" },
+        "email": { "type": "string" },
+        "phone": { "type": "string" },
+        "position": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["companyId", "name"]
+    },
+    "Note": {
+      "title": "Note",
+      "description": "A textual note added to a company file",
+      "type": "object",
+      "properties": {
+        "companyId": { "type": "string" },
+        "authorId": { "type": "string" },
+        "content": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["companyId", "authorId", "content", "createdAt"]
+    },
+    "Interaction": {
+      "title": "Interaction",
+      "description": "Record of a contact event with a company",
+      "type": "object",
+      "properties": {
+        "companyId": { "type": "string" },
+        "agentId": { "type": "string" },
+        "type": { "type": "string", "enum": ["email", "phone", "site_visit"] },
+        "date": { "type": "string", "format": "date-time" },
+        "summary": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["companyId", "agentId", "type", "date"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": "User",
+      "description": "User profiles"
+    },
+    "/companies/{companyId}": {
+      "schema": "Company",
+      "description": "Tracked companies"
+    },
+    "/companies/{companyId}/contacts/{contactId}": {
+      "schema": "Contact",
+      "description": "Contacts for a specific company"
+    },
+    "/companies/{companyId}/notes/{noteId}": {
+      "schema": "Note",
+      "description": "Notes for a specific company"
+    },
+    "/companies/{companyId}/interactions/{interactionId}": {
+      "schema": "Interaction",
+      "description": "Interaction history for a specific company"
+    }
+  }
+}
