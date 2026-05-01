@@ -85,7 +85,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const signIn = async () => {
     const provider = new GoogleAuthProvider();
-    await signInWithPopup(auth, provider);
+    try {
+      await signInWithPopup(auth, provider);
+    } catch (error: any) {
+      if (error.code === 'auth/popup-closed-by-user') {
+        console.log('User closed the sign-in popup');
+      } else {
+        console.error('Sign-in error:', error);
+        throw error;
+      }
+    }
   };
 
   const logout = async () => {
